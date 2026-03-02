@@ -6,6 +6,58 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const GLYPHS: &[u8] = b" .'`^,:;Il!i~+_-?][}{1)(|\\/*tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
 
+#[derive(Debug, Clone, Copy)]
+enum RenderMode {
+    Aurora,
+    Nebula,
+    Hyperdrive,
+}
+
+impl RenderMode {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "aurora" => Some(Self::Aurora),
+            "nebula" => Some(Self::Nebula),
+            "hyperdrive" => Some(Self::Hyperdrive),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Aurora => "aurora",
+            Self::Nebula => "nebula",
+            Self::Hyperdrive => "hyperdrive",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PaletteStyle {
+    Aurora,
+    Inferno,
+    Glacier,
+}
+
+impl PaletteStyle {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "aurora" => Some(Self::Aurora),
+            "inferno" => Some(Self::Inferno),
+            "glacier" => Some(Self::Glacier),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Aurora => "aurora",
+            Self::Inferno => "inferno",
+            Self::Glacier => "glacier",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Config {
     seed: u64,
@@ -14,6 +66,8 @@ struct Config {
     fps: u32,
     seconds: f32,
     orbiters: usize,
+    mode: RenderMode,
+    palette: PaletteStyle,
 }
 
 impl Config {
@@ -24,6 +78,8 @@ impl Config {
         let mut fps = 30;
         let mut seconds: f32 = 16.0;
         let mut orbiters = 5;
+        let mut mode = RenderMode::Aurora;
+        let mut palette = PaletteStyle::Aurora;
 
         if height > 3 {
             height -= 2;
@@ -51,6 +107,24 @@ impl Config {
                 "--orbiters" => {
                     orbiters = parse_value(&args, &mut i, "--orbiters")?;
                 }
+                "--mode" => {
+                    let raw = next_arg(&args, &mut i, "--mode")?;
+                    mode = RenderMode::parse(&raw).ok_or_else(|| {
+                        format!(
+                            "Invalid mode: {raw}\nSupported: aurora | nebula | hyperdrive\n\n{}",
+                            usage()
+                        )
+                    })?;
+                }
+                "--palette" => {
+                    let raw = next_arg(&args, &mut i, "--palette")?;
+                    palette = PaletteStyle::parse(&raw).ok_or_else(|| {
+                        format!(
+                            "Invalid palette: {raw}\nSupported: aurora | inferno | glacier\n\n{}",
+                            usage()
+                        )
+                    })?;
+                }
                 "--help" | "-h" => {
                     return Err(usage().to_string());
                 }
@@ -74,6 +148,8 @@ impl Config {
             fps,
             seconds,
             orbiters,
+            mode,
+            palette,
         })
     }
 }
@@ -92,12 +168,20 @@ fn parse_value<T: std::str::FromStr>(
         .map_err(|_| format!("Invalid value for {flag}: {value}\n\n{}", usage()))
 }
 
+fn next_arg(args: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
+    let Some(value) = args.get(*i + 1) else {
+        return Err(format!("Missing value for {flag}\n\n{}", usage()));
+    };
+    *i += 1;
+    Ok(value.clone())
+}
+
 fn usage() -> &'static str {
     "Rust Aurora: a real-time, seeded cosmic automaton in your terminal\n\
      Usage:\n\
-       cargo run --release -- [--seed N] [--width N] [--height N] [--fps N] [--seconds N] [--orbiters N]\n\
+       cargo run --release -- [--seed N] [--width N] [--height N] [--fps N] [--seconds N] [--orbiters N] [--mode NAME] [--palette NAME]\n\
      Example:\n\
-       cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7"
+       cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7 --mode hyperdrive --palette inferno"
 }
 
 #[derive(Clone)]
@@ -222,7 +306,14 @@ impl Simulation {
         }
     }
 
-    fn update(&mut self, t: f32, dt: f32) {
+    fn update(&mut self, t: f32, dt: f32, mode: RenderMode) {
+        let (diffusion, force_gain, flow_gain, damping, ambient_kick, turbulence_gain) = match mode
+        {
+            RenderMode::Aurora => (2.4, 0.92, 0.82, 0.78, 0.03, 0.22),
+            RenderMode::Nebula => (1.85, 1.1, 0.66, 0.48, 0.07, 0.16),
+            RenderMode::Hyperdrive => (3.3, 1.45, 1.28, 1.08, 0.01, 0.34),
+        };
+
         for y in 0..self.height {
             for x in 0..self.width {
                 let idx = y * self.width + x;
@@ -251,10 +342,14 @@ impl Simulation {
                 ) * 2.0
                     - 1.0;
 
-                let turbulence = (flow * 1.8 + field_force * 12.0 + t * 0.6).sin() * 0.22;
+                let turbulence = (flow * 1.8 + field_force * 12.0 + t * (0.6 + turbulence_gain))
+                    .sin()
+                    * turbulence_gain;
 
                 let next = c + dt
-                    * (2.4 * lap + 0.92 * field_force + 0.82 * flow + turbulence - 0.78 * c + 0.03);
+                    * (diffusion * lap + force_gain * field_force + flow_gain * flow + turbulence
+                        - damping * c
+                        + ambient_kick);
                 self.scratch[idx] = next.clamp(0.0, 1.35);
             }
         }
@@ -267,6 +362,9 @@ impl Simulation {
 
         let mut last_color = (0u8, 0u8, 0u8);
         let mut color_set = false;
+        let center_x = self.width as f32 * 0.5;
+        let center_y = self.height as f32 * 0.5;
+        let inv_radius = 1.0 / center_x.min(center_y).max(1.0);
 
         for y in 0..self.height {
             let y_norm = y as f32 / self.height.max(1) as f32;
@@ -276,7 +374,24 @@ impl Simulation {
                 let twinkle_phase = t * 6.7 + idx as f32 * 0.017;
                 let twinkle = self.stars[idx] * (0.2 + 0.8 * (twinkle_phase.sin() * 0.5 + 0.5));
 
-                let val = (self.energy[idx] + twinkle * 1.4).clamp(0.0, 1.0);
+                let mut val = (self.energy[idx] + twinkle * 1.4).clamp(0.0, 1.0);
+                match cfg.mode {
+                    RenderMode::Aurora => {}
+                    RenderMode::Nebula => {
+                        let cloud =
+                            (t * 0.45 + x as f32 * 0.015 - y as f32 * 0.012).sin() * 0.5 + 0.5;
+                        val = (0.76 * val + 0.24 * cloud).clamp(0.0, 1.0);
+                    }
+                    RenderMode::Hyperdrive => {
+                        let dx = (x as f32 - center_x) * inv_radius;
+                        let dy = (y as f32 - center_y) * inv_radius;
+                        let radial = (dx * dx + dy * dy).sqrt();
+                        let streak = ((1.0 - radial).max(0.0)
+                            * (t * 18.0 + radial * 95.0 + dx * 9.0 - dy * 7.0).sin().abs())
+                        .powf(0.55);
+                        val = (0.55 * val + 0.75 * streak).clamp(0.0, 1.0);
+                    }
+                }
                 let glyph_idx = ((GLYPHS.len() - 1) as f32 * val.powf(1.1)) as usize;
                 let glyph = GLYPHS[glyph_idx.min(GLYPHS.len() - 1)] as char;
 
@@ -284,7 +399,7 @@ impl Simulation {
                 let hue_wave = 0.5 + 0.5 * (t * 0.8 + x as f32 * 0.03 + y as f32 * 0.02).sin();
                 let palette_t =
                     (0.66 * val + 0.24 * horizon_bias + 0.10 * hue_wave).clamp(0.0, 1.0);
-                let (r, g, b) = palette(palette_t);
+                let (r, g, b) = palette(palette_t, cfg.palette);
 
                 if !color_set || (r, g, b) != last_color {
                     let _ = write!(out, "\x1b[38;2;{};{};{}m", r, g, b);
@@ -300,8 +415,15 @@ impl Simulation {
         out.push_str("\x1b[0m");
         let _ = write!(
             out,
-            "Rust Aurora | frame {:>4} | seed {} | {}x{} @ {}fps | orbiters {}\n",
-            frame, cfg.seed, cfg.width, cfg.height, cfg.fps, cfg.orbiters
+            "Rust Aurora | frame {:>4} | seed {} | {}x{} @ {}fps | orbiters {} | mode {} | palette {}\n",
+            frame,
+            cfg.seed,
+            cfg.width,
+            cfg.height,
+            cfg.fps,
+            cfg.orbiters,
+            cfg.mode.as_str(),
+            cfg.palette.as_str()
         );
         out.push_str("Press Ctrl+C to stop. Replay with a custom --seed for a different universe.");
     }
@@ -319,17 +441,36 @@ fn lerp_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
     )
 }
 
-fn palette(t: f32) -> (u8, u8, u8) {
+fn palette(t: f32, style: PaletteStyle) -> (u8, u8, u8) {
     let t = t.clamp(0.0, 1.0);
-    if t < 0.25 {
-        lerp_rgb((5, 10, 28), (35, 22, 92), t / 0.25)
-    } else if t < 0.5 {
-        lerp_rgb((35, 22, 92), (26, 117, 165), (t - 0.25) / 0.25)
-    } else if t < 0.75 {
-        lerp_rgb((26, 117, 165), (58, 208, 173), (t - 0.5) / 0.25)
-    } else {
-        lerp_rgb((58, 208, 173), (251, 242, 163), (t - 0.75) / 0.25)
-    }
+    let stops = match style {
+        PaletteStyle::Aurora => [
+            (5, 10, 28),
+            (35, 22, 92),
+            (26, 117, 165),
+            (58, 208, 173),
+            (251, 242, 163),
+        ],
+        PaletteStyle::Inferno => [
+            (15, 7, 6),
+            (88, 14, 8),
+            (169, 43, 15),
+            (241, 118, 28),
+            (255, 232, 162),
+        ],
+        PaletteStyle::Glacier => [
+            (2, 14, 25),
+            (9, 52, 86),
+            (31, 104, 143),
+            (122, 207, 232),
+            (233, 251, 255),
+        ],
+    };
+
+    let scaled = t * 4.0;
+    let idx = scaled.floor().clamp(0.0, 3.0) as usize;
+    let local_t = scaled - idx as f32;
+    lerp_rgb(stops[idx], stops[idx + 1], local_t)
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -437,7 +578,7 @@ fn run(cfg: &Config) -> io::Result<()> {
         let frame_start = Instant::now();
         let t = start.elapsed().as_secs_f32();
 
-        sim.update(t, 1.0 / cfg.fps as f32);
+        sim.update(t, 1.0 / cfg.fps as f32, cfg.mode);
 
         let mut buffer = String::with_capacity((cfg.width + 40) * (cfg.height + 3));
         sim.render(t, frame, cfg, &mut buffer);
@@ -454,6 +595,11 @@ fn run(cfg: &Config) -> io::Result<()> {
 }
 
 fn main() {
+    if env::args().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{}", usage());
+        return;
+    }
+
     let cfg = match Config::parse() {
         Ok(cfg) => cfg,
         Err(msg) => {
@@ -474,9 +620,14 @@ mod tests {
 
     #[test]
     fn palette_has_expected_endpoints() {
-        assert_eq!(palette(0.0), (5, 10, 28));
-        assert_eq!(palette(1.0), (251, 242, 163));
-        assert_ne!(palette(0.2), palette(0.8));
+        assert_eq!(palette(0.0, PaletteStyle::Aurora), (5, 10, 28));
+        assert_eq!(palette(1.0, PaletteStyle::Aurora), (251, 242, 163));
+        assert_eq!(palette(0.0, PaletteStyle::Inferno), (15, 7, 6));
+        assert_eq!(palette(1.0, PaletteStyle::Glacier), (233, 251, 255));
+        assert_ne!(
+            palette(0.2, PaletteStyle::Aurora),
+            palette(0.8, PaletteStyle::Aurora)
+        );
     }
 
     #[test]

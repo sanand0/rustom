@@ -7,7 +7,7 @@ A real-time procedural cosmos running directly in your terminal.
 ## Run
 
 ```bash
-cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7
+cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7 --mode hyperdrive --palette inferno
 ```
 
 ## Options
@@ -18,15 +18,20 @@ cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7
 - `--fps <u32>`: target frame rate
 - `--seconds <f32>`: animation duration
 - `--orbiters <usize>`: number of moving gravity wells
+- `--mode <name>`: `aurora`, `nebula`, or `hyperdrive`
+- `--palette <name>`: `aurora`, `inferno`, or `glacier`
 
 ## Quick Presets
 
 ```bash
 # cinematic slow drift
-cargo run --release -- --seed 1337 --fps 24 --seconds 30 --orbiters 5
+cargo run --release -- --seed 1337 --fps 24 --seconds 30 --orbiters 5 --mode nebula --palette glacier
 
 # intense turbulence
-cargo run --release -- --seed 99 --fps 60 --seconds 20 --orbiters 12
+cargo run --release -- --seed 99 --fps 60 --seconds 20 --orbiters 12 --mode hyperdrive --palette inferno
+
+# original signature look
+cargo run --release -- --seed 7 --fps 35 --seconds 20 --orbiters 6 --mode aurora --palette aurora
 ```
 
 Press `Ctrl+C` to stop early.
