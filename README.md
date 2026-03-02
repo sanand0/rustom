@@ -66,3 +66,36 @@ cargo run --release --bin lumenforge -- --scene monolith --quality insane --widt
 ```bash
 magick monolith.ppm monolith.png
 ```
+
+## SonicLoom
+
+A third app in this repo: a procedural song composer + synthesizer that renders full stereo tracks to WAV.
+
+### Quick Start
+
+```bash
+# neon retro groove
+cargo run --release --bin sonicloom -- --style neon --seconds 60 --bpm 116 --swing 0.09 --seed 7 --output neon.wav
+
+# atmospheric generative score
+cargo run --release --bin sonicloom -- --style ambient --seconds 90 --bpm 78 --swing 0.04 --seed 1337 --output ambient.wav
+
+# high-energy broken-beat sequence
+cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --swing 0.14 --seed 42 --output fractal.wav
+```
+
+### CLI Options
+
+- `--style <name>`: `neon`, `ambient`, `fractal`
+- `--seconds <f32>`: track length
+- `--bpm <f32>`: tempo
+- `--swing <f32>`: rhythmic swing amount (`0.0` to `0.45`)
+- `--sample-rate <u32>`: output sample rate
+- `--seed <u64>`: deterministic generation seed
+- `--output <file>`: output `.wav` file path
+
+### Convert to MP3
+
+```bash
+ffmpeg -i fractal.wav -codec:a libmp3lame -q:a 2 fractal.mp3
+```
