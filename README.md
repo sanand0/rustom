@@ -44,10 +44,10 @@ A second app in this repo: a CPU path tracer that renders cinematic still images
 
 ```bash
 # fast preview
-cargo run --release --bin lumenforge -- --scene orbit --quality draft --width 960 --height 540 --output orbit.ppm
+cargo run --release --bin lumenforge -- --scene orbit --quality draft --width 960 --height 540 --threads 8 --output orbit.ppm
 
 # high-quality final frame
-cargo run --release --bin lumenforge -- --scene monolith --quality insane --width 1920 --height 1080 --output monolith.ppm
+cargo run --release --bin lumenforge -- --scene monolith --quality insane --width 1920 --height 1080 --threads 16 --output monolith.ppm
 ```
 
 ### CLI Options
@@ -56,6 +56,7 @@ cargo run --release --bin lumenforge -- --scene monolith --quality insane --widt
 - `--quality <name>`: `draft`, `film`, `insane`
 - `--samples <usize>`: override samples-per-pixel for custom quality
 - `--bounces <usize>`: override max path bounces
+- `--threads <usize>`: CPU worker count (default = available cores)
 - `--seed <u64>`: deterministic render seed
 - `--width <usize>` / `--height <usize>`: output resolution
 - `--output <file>`: output path (`.ppm`)
