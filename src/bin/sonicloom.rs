@@ -1,5 +1,6 @@
 use std::env;
 use std::f32::consts::PI;
+use std::fmt::Write as FmtWrite;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,6 +42,7 @@ struct Config {
     seed: u64,
     style: Style,
     output: String,
+    arrangement_out: Option<String>,
 }
 
 impl Config {
@@ -52,6 +54,7 @@ impl Config {
         let mut seed = seed_from_time();
         let mut style = Style::Neon;
         let mut output = String::from("sonicloom.wav");
+        let mut arrangement_out: Option<String> = None;
 
         let args: Vec<String> = env::args().skip(1).collect();
         let mut i = 0usize;
@@ -63,6 +66,9 @@ impl Config {
                 "--swing" => swing = parse_value(&args, &mut i, "--swing")?,
                 "--seed" => seed = parse_value(&args, &mut i, "--seed")?,
                 "--output" => output = next_arg(&args, &mut i, "--output")?,
+                "--arrangement-out" => {
+                    arrangement_out = Some(next_arg(&args, &mut i, "--arrangement-out")?)
+                }
                 "--style" => {
                     let raw = next_arg(&args, &mut i, "--style")?;
                     style = Style::parse(&raw).ok_or_else(|| {
@@ -86,6 +92,7 @@ impl Config {
             seed,
             style,
             output,
+            arrangement_out,
         })
     }
 }
@@ -115,11 +122,11 @@ fn next_arg(args: &[String], i: &mut usize, flag: &str) -> Result<String, String
 fn usage() -> &'static str {
     "SonicLoom: a procedural song composer + synthesizer in pure Rust\n\
      Usage:\n\
-       cargo run --release --bin sonicloom -- [--style NAME] [--seconds N] [--bpm N] [--swing N] [--sample-rate N] [--seed N] [--output FILE]\n\
+       cargo run --release --bin sonicloom -- [--style NAME] [--seconds N] [--bpm N] [--swing N] [--sample-rate N] [--seed N] [--output FILE] [--arrangement-out FILE]\n\
      Styles:\n\
        neon | ambient | fractal\n\
      Example:\n\
-       cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --swing 0.14 --seed 42 --output fractal.wav"
+       cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --swing 0.14 --seed 42 --output fractal.wav --arrangement-out fractal.json"
 }
 
 #[derive(Clone)]
@@ -782,8 +789,109 @@ fn write_wav(cfg: &Config, left: &[f32], right: &[f32]) -> io::Result<()> {
     out.flush()
 }
 
+fn instrument_name(instrument: Instrument) -> &'static str {
+    match instrument {
+        Instrument::Kick => "kick",
+        Instrument::Snare => "snare",
+        Instrument::Hat => "hat",
+        Instrument::Bass => "bass",
+        Instrument::Pad => "pad",
+        Instrument::Lead => "lead",
+    }
+}
+
+fn write_arrangement_json(path: &str, cfg: &Config, song: &Song) -> io::Result<()> {
+    let mut counts = [0usize; 6];
+    for event in &song.events {
+        let idx = match event.instrument {
+            Instrument::Kick => 0,
+            Instrument::Snare => 1,
+            Instrument::Hat => 2,
+            Instrument::Bass => 3,
+            Instrument::Pad => 4,
+            Instrument::Lead => 5,
+        };
+        counts[idx] += 1;
+    }
+
+    let step_duration = 60.0 / cfg.bpm / 4.0;
+    let total_steps = (cfg.seconds / step_duration).ceil() as usize;
+    let total_bars = (total_steps / STEPS_PER_BAR).max(1);
+
+    let mut sections = [0usize; 5];
+    for bar in 0..=total_bars {
+        let idx = match section_for_bar(bar, total_bars) {
+            Section::Intro => 0,
+            Section::Build => 1,
+            Section::Drop => 2,
+            Section::Break => 3,
+            Section::Finale => 4,
+        };
+        sections[idx] += 1;
+    }
+
+    let mut json = String::new();
+    let _ = writeln!(&mut json, "{{");
+    let _ = writeln!(&mut json, "  \"style\": \"{}\",", cfg.style.as_str());
+    let _ = writeln!(&mut json, "  \"seconds\": {:.3},", cfg.seconds);
+    let _ = writeln!(&mut json, "  \"sample_rate\": {},", cfg.sample_rate);
+    let _ = writeln!(&mut json, "  \"bpm\": {:.3},", cfg.bpm);
+    let _ = writeln!(&mut json, "  \"swing\": {:.3},", cfg.swing);
+    let _ = writeln!(&mut json, "  \"seed\": {},", cfg.seed);
+    let _ = writeln!(&mut json, "  \"bars\": {},", total_bars);
+    let _ = writeln!(&mut json, "  \"events_total\": {},", song.events.len());
+    let _ = writeln!(
+        &mut json,
+        "  \"kick_triggers\": {},",
+        song.kick_triggers.len()
+    );
+    let _ = writeln!(&mut json, "  \"section_bars\": {{");
+    let _ = writeln!(&mut json, "    \"intro\": {},", sections[0]);
+    let _ = writeln!(&mut json, "    \"build\": {},", sections[1]);
+    let _ = writeln!(&mut json, "    \"drop\": {},", sections[2]);
+    let _ = writeln!(&mut json, "    \"break\": {},", sections[3]);
+    let _ = writeln!(&mut json, "    \"finale\": {}", sections[4]);
+    let _ = writeln!(&mut json, "  }},");
+    let _ = writeln!(&mut json, "  \"event_counts\": {{");
+    let _ = writeln!(&mut json, "    \"kick\": {},", counts[0]);
+    let _ = writeln!(&mut json, "    \"snare\": {},", counts[1]);
+    let _ = writeln!(&mut json, "    \"hat\": {},", counts[2]);
+    let _ = writeln!(&mut json, "    \"bass\": {},", counts[3]);
+    let _ = writeln!(&mut json, "    \"pad\": {},", counts[4]);
+    let _ = writeln!(&mut json, "    \"lead\": {}", counts[5]);
+    let _ = writeln!(&mut json, "  }},");
+    let _ = writeln!(&mut json, "  \"preview_events\": [");
+
+    let preview = song.events.iter().take(64).collect::<Vec<_>>();
+    for (idx, event) in preview.iter().enumerate() {
+        let comma = if idx + 1 == preview.len() { "" } else { "," };
+        let _ = writeln!(
+            &mut json,
+            "    {{\"instrument\":\"{}\",\"start_sec\":{:.4},\"end_sec\":{:.4},\"freq_hz\":{:.3},\"velocity\":{:.3},\"pan\":{:.3}}}{}",
+            instrument_name(event.instrument),
+            event.start_sample as f32 / cfg.sample_rate as f32,
+            event.end_sample as f32 / cfg.sample_rate as f32,
+            event.freq_hz,
+            event.velocity,
+            event.pan,
+            comma
+        );
+    }
+    let _ = writeln!(&mut json, "  ]");
+    let _ = writeln!(&mut json, "}}");
+
+    let mut out = BufWriter::new(File::create(path)?);
+    out.write_all(json.as_bytes())?;
+    out.flush()
+}
+
 fn render_song(cfg: &Config) -> io::Result<()> {
     let song = build_song(cfg);
+
+    if let Some(path) = &cfg.arrangement_out {
+        write_arrangement_json(path, cfg, &song)?;
+        eprintln!("arrangement metadata -> {}", path);
+    }
 
     eprintln!(
         "SonicLoom composing style={} bpm={} swing={} seconds={} seed={} events={}",
@@ -912,6 +1020,7 @@ mod tests {
             seed: 123,
             style: Style::Neon,
             output: String::from("x.wav"),
+            arrangement_out: None,
         };
 
         let a = build_song(&cfg);

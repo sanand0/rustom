@@ -81,7 +81,7 @@ cargo run --release --bin sonicloom -- --style neon --seconds 60 --bpm 116 --swi
 cargo run --release --bin sonicloom -- --style ambient --seconds 90 --bpm 78 --swing 0.04 --seed 1337 --output ambient.wav
 
 # high-energy broken-beat sequence
-cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --swing 0.14 --seed 42 --output fractal.wav
+cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --swing 0.14 --seed 42 --output fractal.wav --arrangement-out fractal.json
 ```
 
 ### CLI Options
@@ -93,6 +93,7 @@ cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --
 - `--sample-rate <u32>`: output sample rate
 - `--seed <u64>`: deterministic generation seed
 - `--output <file>`: output `.wav` file path
+- `--arrangement-out <file>`: export composition metadata as JSON
 
 ### Convert to MP3
 
