@@ -1,7 +1,10 @@
 use std::env;
+use std::fmt::Write as FmtWrite;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +75,7 @@ struct Config {
     quality: Quality,
     samples_per_pixel: usize,
     max_bounces: usize,
+    threads: usize,
     seed: u64,
     output: String,
 }
@@ -84,6 +88,7 @@ impl Config {
         let mut quality = Quality::Film;
         let mut samples_override: Option<usize> = None;
         let mut bounces_override: Option<usize> = None;
+        let mut threads_override: Option<usize> = None;
         let mut seed = seed_from_time();
         let mut output = String::from("lumenforge.ppm");
 
@@ -96,6 +101,7 @@ impl Config {
                 "--seed" => seed = parse_value(&args, &mut i, "--seed")?,
                 "--samples" => samples_override = Some(parse_value(&args, &mut i, "--samples")?),
                 "--bounces" => bounces_override = Some(parse_value(&args, &mut i, "--bounces")?),
+                "--threads" => threads_override = Some(parse_value(&args, &mut i, "--threads")?),
                 "--output" => output = next_arg(&args, &mut i, "--output")?,
                 "--scene" => {
                     let raw = next_arg(&args, &mut i, "--scene")?;
@@ -124,6 +130,10 @@ impl Config {
         let (default_samples, default_bounces) = quality.defaults();
         let samples_per_pixel = samples_override.unwrap_or(default_samples).clamp(1, 4000);
         let max_bounces = bounces_override.unwrap_or(default_bounces).clamp(1, 128);
+        let detected_threads = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        let threads = threads_override.unwrap_or(detected_threads).clamp(1, 256);
 
         Ok(Self {
             width: width.clamp(64, 4096),
@@ -132,6 +142,7 @@ impl Config {
             quality,
             samples_per_pixel,
             max_bounces,
+            threads,
             seed,
             output,
         })
@@ -163,13 +174,13 @@ fn next_arg(args: &[String], i: &mut usize, flag: &str) -> Result<String, String
 fn usage() -> &'static str {
     "LumenForge: a cinematic CPU path tracer in pure Rust\n\
      Usage:\n\
-       cargo run --release --bin lumenforge -- [--width N] [--height N] [--scene NAME] [--quality NAME] [--samples N] [--bounces N] [--seed N] [--output FILE]\n\
+       cargo run --release --bin lumenforge -- [--width N] [--height N] [--scene NAME] [--quality NAME] [--samples N] [--bounces N] [--threads N] [--seed N] [--output FILE]\n\
      Scenes:\n\
        gallery | orbit | monolith\n\
      Quality:\n\
        draft | film | insane\n\
      Example:\n\
-       cargo run --release --bin lumenforge -- --scene monolith --quality film --width 1920 --height 1080 --output monolith.ppm"
+       cargo run --release --bin lumenforge -- --scene monolith --quality film --width 1920 --height 1080 --threads 12 --output monolith.ppm"
 }
 
 #[derive(Clone)]
@@ -903,9 +914,38 @@ fn build_monolith_scene(aspect_ratio: f64, seed: u64) -> (World, Camera) {
     (world, camera)
 }
 
+fn render_scanline(
+    y: usize,
+    cfg: &Config,
+    world: &World,
+    camera: Camera,
+    worker_id: usize,
+) -> String {
+    let mut rng = Rng64::new(hash_u64(
+        cfg.seed ^ ((y as u64) << 17) ^ (worker_id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+    ));
+    let mut row = String::with_capacity(cfg.width * 14);
+
+    for x in 0..cfg.width {
+        let mut pixel = Vec3::zero();
+        for _ in 0..cfg.samples_per_pixel {
+            let u = (x as f64 + rng.next_f64()) / (cfg.width - 1) as f64;
+            let v = (y as f64 + rng.next_f64()) / (cfg.height - 1) as f64;
+            let ray = camera.get_ray(u, v, &mut rng);
+            pixel += ray_color(ray, world, cfg.max_bounces, &mut rng);
+        }
+
+        let (r, g, b) = tonemap_and_gamma(pixel, cfg.samples_per_pixel);
+        let _ = writeln!(&mut row, "{} {} {}", r, g, b);
+    }
+
+    row
+}
+
 fn render(cfg: &Config) -> io::Result<()> {
     let aspect_ratio = cfg.width as f64 / cfg.height as f64;
     let (world, camera) = build_scene(cfg.scene, aspect_ratio, cfg.seed);
+    let world = Arc::new(world);
 
     let file = File::create(&cfg.output)?;
     let mut out = BufWriter::new(file);
@@ -914,43 +954,76 @@ fn render(cfg: &Config) -> io::Result<()> {
     writeln!(out, "{} {}", cfg.width, cfg.height)?;
     writeln!(out, "255")?;
 
-    let mut rng = Rng64::new(cfg.seed ^ 0xABCD_1234_DCBA_8888);
     let started = Instant::now();
 
     eprintln!(
-        "LumenForge rendering scene={} quality={} size={}x{} spp={} bounces={} seed={}",
+        "LumenForge rendering scene={} quality={} size={}x{} spp={} bounces={} threads={} seed={}",
         cfg.scene.as_str(),
         cfg.quality.as_str(),
         cfg.width,
         cfg.height,
         cfg.samples_per_pixel,
         cfg.max_bounces,
+        cfg.threads,
         cfg.seed
     );
 
-    for y in (0..cfg.height).rev() {
-        if y % 8 == 0 {
-            let progress = 100.0 * (cfg.height - y) as f64 / cfg.height as f64;
+    let (tx, rx) = mpsc::channel::<(usize, String)>();
+    let mut handles = Vec::with_capacity(cfg.threads);
+
+    for worker_id in 0..cfg.threads {
+        let tx = tx.clone();
+        let world = Arc::clone(&world);
+        let cfg = cfg.clone();
+        let camera = camera;
+
+        handles.push(thread::spawn(move || {
+            for y in (0..cfg.height).rev() {
+                if y % cfg.threads != worker_id {
+                    continue;
+                }
+
+                let row = render_scanline(y, &cfg, &world, camera, worker_id);
+                if tx.send((y, row)).is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+    drop(tx);
+
+    let mut rows = vec![None; cfg.height];
+    let mut received = 0usize;
+
+    while let Ok((y, row)) = rx.recv() {
+        rows[y] = Some(row);
+        received += 1;
+
+        if received % 8 == 0 || received == cfg.height {
+            let progress = 100.0 * received as f64 / cfg.height as f64;
+            let remaining = cfg.height.saturating_sub(received);
             eprintln!(
                 "progress {:>5.1}% | scanlines remaining {}",
-                progress,
-                y + 1
+                progress, remaining
             );
         }
 
-        for x in 0..cfg.width {
-            let mut pixel = Vec3::zero();
-
-            for _ in 0..cfg.samples_per_pixel {
-                let u = (x as f64 + rng.next_f64()) / (cfg.width - 1) as f64;
-                let v = (y as f64 + rng.next_f64()) / (cfg.height - 1) as f64;
-                let ray = camera.get_ray(u, v, &mut rng);
-                pixel += ray_color(ray, &world, cfg.max_bounces, &mut rng);
-            }
-
-            let (r, g, b) = tonemap_and_gamma(pixel, cfg.samples_per_pixel);
-            writeln!(out, "{} {} {}", r, g, b)?;
+        if received == cfg.height {
+            break;
         }
+    }
+
+    for handle in handles {
+        if handle.join().is_err() {
+            return Err(io::Error::other("render worker panicked"));
+        }
+    }
+
+    for y in (0..cfg.height).rev() {
+        let row = rows[y]
+            .take()
+            .ok_or_else(|| io::Error::other(format!("missing scanline {y}")))?;
+        out.write_all(row.as_bytes())?;
     }
 
     out.flush()?;
