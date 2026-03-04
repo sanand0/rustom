@@ -100,3 +100,29 @@ cargo run --release --bin sonicloom -- --style fractal --seconds 75 --bpm 132 --
 ```bash
 ffmpeg -i fractal.wav -codec:a libmp3lame -q:a 2 fractal.mp3
 ```
+
+## PrismDash
+
+A fourth app in this repo: an ultra-fast, modern Rust TUI operations dashboard with animated truecolor visuals.
+
+### Quick Start
+
+```bash
+cargo run --release --bin prismdash
+```
+
+### Interaction
+
+- `q` / `Esc`: quit
+- `p` or `Space`: pause/resume simulation
+- `m`: cycle scenario (`Observe`, `Burst`, `Incident Replay`)
+- `t`: cycle visual theme
+- `+` / `-`: adjust target frame rate
+- `[` / `]`: adjust simulation speed
+- `r`: reseed simulation universe
+
+### Design Notes
+
+- Information hierarchy is triage-first: summary KPIs first, trend context second, root-cause panels third.
+- Uses dense Unicode + 24-bit color for “GPU terminal” rendering (Braille charts + heatmap cells).
+- Rust enables high refresh with predictable latency via a tight event/render loop and low-overhead state updates.
