@@ -7,7 +7,7 @@ A real-time procedural cosmos running directly in your terminal.
 ## Run
 
 ```bash
-cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7 --mode hyperdrive --palette inferno
+cargo run --release --bin rust_aurora -- --seed 42 --seconds 25 --fps 40 --orbiters 7 --mode hyperdrive --palette inferno
 ```
 
 ## Options
@@ -25,13 +25,13 @@ cargo run --release -- --seed 42 --seconds 25 --fps 40 --orbiters 7 --mode hyper
 
 ```bash
 # cinematic slow drift
-cargo run --release -- --seed 1337 --fps 24 --seconds 30 --orbiters 5 --mode nebula --palette glacier
+cargo run --release --bin rust_aurora -- --seed 1337 --fps 24 --seconds 30 --orbiters 5 --mode nebula --palette glacier
 
 # intense turbulence
-cargo run --release -- --seed 99 --fps 60 --seconds 20 --orbiters 12 --mode hyperdrive --palette inferno
+cargo run --release --bin rust_aurora -- --seed 99 --fps 60 --seconds 20 --orbiters 12 --mode hyperdrive --palette inferno
 
 # original signature look
-cargo run --release -- --seed 7 --fps 35 --seconds 20 --orbiters 6 --mode aurora --palette aurora
+cargo run --release --bin rust_aurora -- --seed 7 --fps 35 --seconds 20 --orbiters 6 --mode aurora --palette aurora
 ```
 
 Press `Ctrl+C` to stop early.
@@ -126,3 +126,7 @@ cargo run --release --bin prismdash
 - Information hierarchy is triage-first: summary KPIs first, trend context second, root-cause panels third.
 - Uses dense Unicode + 24-bit color for “GPU terminal” rendering (Braille charts + heatmap cells).
 - Rust enables high refresh with predictable latency via a tight event/render loop and low-overhead state updates.
+
+## Session Prompts
+
+All prompts from this build session are listed in [prompts.md](prompts.md).
